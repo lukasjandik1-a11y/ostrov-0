@@ -1,0 +1,1531 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<title>OSTROV 0 - V3 CISTA VERZE</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#101b22;color:white;font:14px Arial,sans-serif}
+#view{position:absolute;inset:0;margin:auto;overflow:hidden}
+canvas{display:block}
+#hud{position:absolute;top:15px;left:15px;background:#142522eb;padding:15px;border-left:5px solid #ffc32b;border-radius:6px;pointer-events:none}
+#hud b{color:#ffc32b;font-size:20px}
+#stats{line-height:1.7;margin-top:8px;font-weight:bold}
+#panel{position:absolute;bottom:12px;left:12px;right:12px;background:#142522f5;padding:12px;border-radius:9px;z-index:5}
+#director{position:absolute;right:15px;top:15px;width:250px;background:#142522f5;padding:14px;border-radius:8px;z-index:5}
+h3{margin:0 0 10px;color:#ffc32b}
+button,input,select{border:0;border-radius:5px;padding:9px;margin:3px;font-weight:bold}
+button{background:#ffc32b;color:#15221e;cursor:pointer}
+button:hover{background:#ffe5a0}
+input,select{background:#34463f;color:white;max-width:100%}
+#director input,#director select{width:calc(100% - 6px)}
+#message{position:absolute;top:25%;left:5%;width:90%;text-align:center;font-size:30px;font-weight:900;color:#ffc32b;text-shadow:3px 3px #111;pointer-events:none}
+#subtitle{position:absolute;bottom:16%;left:5%;width:90%;text-align:center;font-size:32px;font-weight:900;color:white;text-shadow:3px 3px #111;pointer-events:none}
+#labels{position:absolute;inset:0;pointer-events:none}
+.name{position:absolute;background:#ffc32b;color:#111;padding:5px 8px;border-radius:3px;font-size:12px;font-weight:900;white-space:nowrap;transform:translate(-50%,-100%)}
+small{color:#bbb;display:block;margin-top:6px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="view">
+<div id="hud">
+<b>OSTROV 0</b>
+<div id="stats"></div>
+</div>
+<div id="labels"></div>
+<div id="message"></div>
+<div id="subtitle"></div>
+</div>
+
+<div id="director">
+<h3>REŽISÉRSKÝ REŽIM</h3>
+
+<select id="selected"></select>
+
+<input id="name" placeholder="Jméno obyvatele">
+<button id="rename">Přejmenovat</button>
+
+<select id="job">
+<option value="wood">Dřevorubec</option>
+<option value="fish">Rybář</option>
+<option value="farm">Farmář</option>
+<option value="build">Stavitel</option>
+<option value="idle">Odpočinek</option>
+</select>
+
+<button id="assign">Přidělit práci</button>
+<button id="follow">Sledovat kamerou</button>
+<button id="overview">Celý ostrov</button>
+<button id="move">Přesunout postavu</button>
+
+<hr>
+
+<input id="story" placeholder="Text příběhu...">
+<button id="showStory">Zobrazit text</button>
+<button id="clearStory">Skrýt text</button>
+
+<small id="personInfo"></small>
+</div>
+
+<div id="panel">
+
+<button data-a="person">+ Přeživší</button>
+<button data-a="wood">+10 dřeva</button>
+<button data-a="food">+10 jídla</button>
+<button data-a="hut">Přístřešek (10)</button>
+<button data-a="farm">Farma (20)</button>
+<button data-a="store">Sklad (25)</button>
+<button data-a="dock">Přístav (30)</button>
+<button data-a="tower">Věž (40)</button>
+<button data-a="day">Další den</button>
+<button data-a="auto" id="autoBtn">AUTO: ZAP</button>
+<button data-a="pause" id="pauseBtn">Pauza</button>
+<button data-a="speed" id="speedBtn">Rychlost 1x</button>
+<button data-a="night">Den / noc</button>
+<button data-a="film">Filmová kamera</button>
+<button data-a="portrait">9:16</button>
+<button data-a="labels">Jména</button>
+<button data-a="reset">Reset</button>
+
+<small>
+Myš = kamera | Kolečko = zoom |
+H = skrýt ovládání | F = fullscreen |
+Mezerník = pauza
+</small>
+</div>
+
+<script type="module">
+
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const $=id=>document.getElementById(id);
+const view=$('view');
+
+const scene=new T.Scene();
+scene.background=new T.Color(0x99d5e7);
+scene.fog=new T.Fog(0x99d5e7,110,260);
+
+const camera=new T.PerspectiveCamera(43,1,.1,400);
+
+const renderer=new T.WebGLRenderer({
+antialias:true
+});
+
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=T.PCFSoftShadowMap;
+view.prepend(renderer.domElement);
+
+const ambient=new T.HemisphereLight(
+0xfff4dd,0x597c70,2
+);
+scene.add(ambient);
+
+const sun=new T.DirectionalLight(
+0xffe1ae,2.4
+);
+
+sun.position.set(-35,55,25);
+sun.castShadow=true;
+
+Object.assign(sun.shadow.camera,{
+left:-55,right:55,
+top:55,bottom:-55,far:160
+});
+
+sun.shadow.mapSize.set(2048,2048);
+scene.add(sun);
+
+let seed=453;
+
+function rand(){
+seed=seed*16807%2147483647;
+return seed/2147483647;
+}
+
+const materials=new Map();
+
+function material(c){
+if(!materials.has(c)){
+materials.set(c,new T.MeshStandardMaterial({
+color:c,flatShading:true
+}));
+}
+return materials.get(c);
+}
+
+function mesh(geo,c,x,y,z,p=scene){
+const m=new T.Mesh(geo,material(c));
+m.position.set(x,y,z);
+m.castShadow=true;
+m.receiveShadow=true;
+p.add(m);
+return m;
+}
+
+function box(w,h,d,x,y,z,c,p){
+return mesh(new T.BoxGeometry(w,h,d),c,x,y,z,p);
+}
+
+function cyl(a,b,h,x,y,z,c,p,n=7){
+return mesh(new T.CylinderGeometry(a,b,h,n),c,x,y,z,p);
+}
+
+function group(x=0,z=0,y=.7){
+const g=new T.Group();
+g.position.set(x,y,z);
+scene.add(g);
+return g;
+}
+
+// ULOZENI HRY
+
+const jobs={
+wood:'Dřevorubec',
+fish:'Rybář',
+farm:'Farmář',
+build:'Stavitel',
+idle:'Odpočinek'
+};
+
+function fresh(){
+return {
+day:1,
+wood:20,
+food:15,
+buildings:[],
+cutTrees:[],
+people:[
+{name:'Adam',job:'wood'},
+{name:'Tomáš',job:'wood'},
+{name:'Petr',job:'fish'},
+{name:'Jakub',job:'farm'},
+{name:'Martin',job:'build'}
+]
+};
+}
+
+let state=fresh();
+
+try{
+const saved=JSON.parse(localStorage.getItem('ostrov-v3'));
+
+if(saved&&Array.isArray(saved.people)){
+state=saved;
+}else{
+
+const old=JSON.parse(localStorage.getItem('ostrov-v2'));
+
+if(old&&typeof old.people==='number'){
+state.day=old.day;
+state.wood=old.wood;
+state.food=old.food;
+state.buildings=old.buildings.map(type=>({
+type,progress:1
+}));
+
+state.people=Array.from({
+length:Math.min(old.people,100)
+},(_,i)=>({
+name:'Přeživší '+(i+1),
+job:['wood','fish','farm','build'][i%4]
+}));
+}
+}
+}catch(e){console.warn(e)}
+
+function save(){
+try{
+localStorage.setItem(
+'ostrov-v3',JSON.stringify(state)
+);
+}catch(e){console.warn(e)}
+}
+
+function update(){
+$('stats').innerHTML=`
+DEN ${state.day}<br>
+👤 Přeživší: ${state.people.length}<br>
+🪵 Dřevo: ${Math.floor(state.wood)}<br>
+🍎 Jídlo: ${Math.floor(state.food)}<br>
+🏠 Stavby: ${state.buildings.filter(b=>b.progress>=1).length}
+`;
+
+save();
+}
+
+let messageTimer;
+
+function notify(text){
+$('message').textContent=text;
+clearTimeout(messageTimer);
+
+messageTimer=setTimeout(()=>{
+$('message').textContent='';
+},2500);
+}
+
+// MORE A OSTROV
+
+const seaGeo=new T.PlaneGeometry(
+400,400,70,70
+);
+
+const sea=mesh(
+seaGeo,0x168fae,0,-.35,0
+);
+
+sea.rotation.x=-Math.PI/2;
+sea.castShadow=false;
+
+function coast(a){
+return 1+.08*Math.sin(3*a)+.05*Math.cos(5*a);
+}
+
+function island(rad,h,c){
+const s=new T.Shape();
+
+for(let i=0;i<=100;i++){
+const a=i/100*Math.PI*2;
+const k=rad*coast(a);
+
+s[i?'lineTo':'moveTo'](
+Math.cos(a)*k,
+Math.sin(a)*k*.76
+);
+}
+
+s.closePath();
+
+const geo=new T.ExtrudeGeometry(s,{
+depth:h,bevelEnabled:false
+});
+
+geo.rotateX(-Math.PI/2);
+return mesh(geo,c,0,-.25,0);
+}
+
+island(32,.3,0x61cebf);
+island(29,.65,0xf5d69a);
+
+const ground=island(23,.95,0x82aa4c);
+
+const foam=[];
+
+for(let i=0;i<100;i++){
+const a=i/100*Math.PI*2;
+const k=30*coast(-a);
+
+const m=box(.85,.035,.15,
+Math.cos(a)*k,.12,
+Math.sin(a)*k*.76,0xeaffff);
+
+m.rotation.y=-a-Math.PI/2;
+m.castShadow=false;
+
+foam.push({m,a,k});
+}
+
+// KOPCE
+
+for(let i=0;i<14;i++){
+const m=mesh(
+new T.IcosahedronGeometry(2+rand()*2,0),
+i%3?0x648e44:0x929889,
+-12+rand()*13,.7,-10+rand()*4
+);
+m.scale.y=1.4;
+}
+
+for(let i=0;i<30;i++){
+const a=rand()*6.28;
+const k=24+rand()*2;
+
+mesh(
+new T.DodecahedronGeometry(.2+rand()*.6,0),
+0xa9a18b,
+Math.cos(a)*k,.5,
+Math.sin(a)*k*.7
+);
+}
+
+// STROMY
+
+const trees=[];
+
+function makePalm(x,z){
+const g=group(x,z);
+const h=3+rand()*2;
+
+cyl(.15,.28,h,0,h/2,0,0x91603a,g);
+
+const crown=new T.Group();
+crown.position.y=h;
+g.add(crown);
+
+for(let j=0;j<7;j++){
+const leaf=new T.Group();
+leaf.rotation.y=j*6.28/7;
+crown.add(leaf);
+
+for(let q=0;q<4;q++){
+const m=box(
+.7,.12,.8-q*.14,
+.4+q*.6,-q*q*.07,0,
+q%2?0x38833f:0x489a45,leaf
+);
+m.rotation.z=-q*.12;
+}
+}
+
+const stump=cyl(
+.23,.3,.35,x,.875,z,0x91603a
+);
+
+stump.visible=false;
+
+const id=trees.length;
+const cut=state.cutTrees.includes(id);
+
+g.visible=!cut;
+stump.visible=cut;
+
+trees.push({
+id,g,crown,stump,x,z,
+cut,reserved:false,
+fall:0,falling:false
+});
+}
+
+for(let i=0;i<48;i++){
+const a=i*2.399;
+const k=14+rand()*6;
+const x=Math.cos(a)*k;
+const z=Math.sin(a)*k*.68;
+
+if(z>0&&Math.abs(x)<10)continue;
+
+makePalm(x,z);
+}
+
+// VRAK LODI
+
+const wreck=group(18,9,.4);
+wreck.rotation.y=-.6;
+
+box(5,.5,2.4,0,.4,0,0x855632,wreck);
+
+for(let s of [-1,1]){
+box(5,1,.2,0,1,s*1.2,0xa36a3c,wreck);
+}
+
+const mast=box(
+.2,4,.2,0,2,0,0x69472c,wreck
+);
+
+mast.rotation.z=.6;
+
+// TABORAK
+
+const camp=group(0,3);
+
+for(let i=0;i<10;i++){
+const a=i*.628;
+
+mesh(
+new T.DodecahedronGeometry(.23,0),
+0x88877b,
+Math.cos(a)*.8,.15,
+Math.sin(a)*.8,camp
+);
+}
+
+for(let i=0;i<4;i++){
+const log=cyl(
+.12,.12,1.2,0,.18,0,0x69472c,camp
+);
+
+log.rotation.z=Math.PI/2;
+log.rotation.y=i*.8;
+}
+
+const flame=mesh(
+new T.ConeGeometry(.45,1.2,6),
+0xff7711,0,.65,0,camp
+);
+
+flame.material=flame.material.clone();
+flame.material.emissive.setHex(0xff4400);
+
+const fire=new T.PointLight(
+0xff8822,12,10
+);
+
+fire.position.set(0,1.3,0);
+camp.add(fire);
+
+const smoke=[];
+
+for(let i=0;i<10;i++){
+const m=mesh(
+new T.IcosahedronGeometry(.23,0),
+0xaaaaaa,0,1,0,camp
+);
+
+m.material=m.material.clone();
+m.material.transparent=true;
+m.material.depthWrite=false;
+m.castShadow=false;
+
+smoke.push(m);
+}
+
+// STAVBY
+
+const buildings=[];
+
+function buildModel(type,index,progress=0){
+
+const a=index*2.399;
+const k=8+Math.floor(index/7)*3;
+
+const g=group(
+type==='dock'?0:Math.cos(a)*k,
+type==='dock'?21:Math.sin(a)*k*.7+2,
+type==='dock'?.2:.7
+);
+
+if(type==='hut'||type==='store'){
+
+box(3,.18,3,0,.1,0,0xb88b51,g);
+
+for(let s of [-1,1]){
+for(let t of [-1,1]){
+box(.2,2.2,.2,
+s*1.35,1.1,t*1.25,0x80522d,g);
+}
+}
+
+for(let s of [-1,1]){
+const roof=box(
+1.95,.22,3.5,
+s*.83,2.55,0,0x778c40,g
+);
+roof.rotation.z=-s*.48;
+}
+
+if(type==='store'){
+box(2.8,1.8,.2,0,1,-1.3,0x9b6b3d,g);
+
+for(let j=0;j<4;j++){
+box(.65,.65,.65,
+(j%2)*.8-.5,.45,
+Math.floor(j/2)*.8-.5,
+0xb58247,g);
+}
+}
+}
+
+if(type==='farm'){
+
+box(4,.15,3.5,0,.1,0,0x775031,g);
+
+for(let j=0;j<5;j++){
+for(let q=0;q<4;q++){
+const x=j*.7-1.4;
+const z=q*.75-1.1;
+
+cyl(.05,.07,.35,
+x,.3,z,0x387a31,g);
+
+mesh(
+new T.IcosahedronGeometry(.22,0),
+0x65ad36,x,.48,z,g
+);
+}
+}
+}
+
+if(type==='dock'){
+
+for(let j=0;j<14;j++){
+box(3,.18,.46,
+0,.6,j*.46-2,0xb88952,g);
+}
+
+for(let s of [-1,1]){
+for(let j=0;j<4;j++){
+box(.2,1.4,.2,
+s*1.3,.3,j*1.7-2,0x765030,g);
+}
+}
+}
+
+if(type==='tower'){
+
+for(let s of [-1,1]){
+for(let t of [-1,1]){
+box(.25,5,.25,
+s*1.1,2.5,t*1.1,0x80522d,g);
+}
+}
+
+box(3,.25,3,0,5,0,0xb88b51,g);
+box(3.4,.25,3.4,0,7,0,0x778c40,g);
+
+for(let s of [-1,1]){
+box(3,.7,.15,0,5.5,s*1.4,0x9b6b3d,g);
+box(.15,.7,3,s*1.4,5.5,0,0x9b6b3d,g);
+}
+
+for(let j=0;j<10;j++){
+box(1,.12,.15,0,.5+j*.45,1.4,0x80522d,g);
+}
+}
+
+const pieces=[...g.children];
+
+buildings.push({
+g,pieces,type,index
+});
+
+showProgress(buildings[index],progress);
+}
+
+function showProgress(b,progress){
+const count=Math.max(
+1,Math.ceil(b.pieces.length*progress)
+);
+
+b.pieces.forEach((m,i)=>{
+m.visible=i<count;
+});
+}
+
+state.buildings.forEach((b,i)=>{
+buildModel(b.type,i,b.progress);
+});
+
+function purchase(type,cost){
+
+if(state.wood<cost){
+return notify('NEDOSTATEK DŘEVA');
+}
+
+if(state.buildings.length>=14){
+return notify('TÁBOR JE PLNÝ');
+}
+
+if(type==='dock'&&state.buildings.some(b=>b.type==='dock')){
+return notify('PŘÍSTAV UŽ EXISTUJE');
+}
+
+state.wood-=cost;
+
+const index=state.buildings.length;
+
+state.buildings.push({
+type,progress:0
+});
+
+buildModel(type,index,0);
+
+update();
+notify('ZAČÍNÁ STAVBA!');
+}
+
+// POSTAVY
+
+const people=[];
+const colors=[
+0xe66a42,0x397abf,0xe7bd43,
+0x8c61b1,0x489e79
+];
+
+function createPerson(data){
+
+const i=people.length;
+const g=group(
+Math.cos(i*2.399)*3,
+Math.sin(i*2.399)*3
+);
+
+const legs=[];
+const arms=[];
+const c=colors[i%colors.length];
+
+box(.58,.58,.38,
+0,.86,0,c,g);
+
+box(.46,.45,.45,
+0,1.39,0,0xe0ad83,g);
+
+box(.48,.16,.47,
+0,1.62,0,0x4c382a,g);
+
+for(let s of [-1,1]){
+
+box(.05,.06,.025,
+s*.11,1.43,.235,0x222222,g);
+
+const l=new T.Group();
+l.position.set(s*.14,.55,0);
+g.add(l);
+
+box(.23,.48,.25,
+0,-.24,0,0x344354,l);
+
+legs.push(l);
+
+const arm=new T.Group();
+arm.position.set(s*.39,1.02,0);
+g.add(arm);
+
+box(.18,.48,.22,
+0,-.2,0,0xe0ad83,arm);
+
+arms.push(arm);
+}
+
+// SEKERA
+
+const axe=new T.Group();
+arms[1].add(axe);
+
+box(.07,.55,.07,
+0,-.55,.1,0x80522d,axe);
+
+box(.3,.18,.1,
+.1,-.8,.1,0x9ba5a5,axe);
+
+axe.visible=false;
+
+// RYBARSKY PRUT
+
+const rod=new T.Group();
+arms[1].add(rod);
+
+const stick=box(
+.04,1.6,.04,
+0,-.3,.7,0x80522d,rod
+);
+
+stick.rotation.x=Math.PI/2;
+rod.visible=false;
+
+// DREVO V RUCE
+
+const cargo=new T.Group();
+cargo.position.set(0,.8,.42);
+g.add(cargo);
+
+for(let j=0;j<3;j++){
+const log=cyl(
+.1,.1,.75,
+0,j*.15,0,0x95623c,cargo
+);
+log.rotation.z=Math.PI/2;
+}
+
+cargo.visible=false;
+
+const label=document.createElement('div');
+label.className='name';
+$('labels').appendChild(label);
+
+people.push({
+g,data,legs,arms,axe,rod,cargo,label,
+phase:'start',
+timer:0,
+target:null,
+tree:null,
+manual:null,
+building:null,
+status:'Čeká',
+commanded:false
+});
+}
+
+state.people.forEach(createPerson);
+
+// REZISER
+
+let selected=0;
+let following=null;
+let showLabels=true;
+let automatic=true;
+let paused=false;
+let speed=1;
+let moveMode=false;
+
+function refreshPeople(){
+
+$('selected').replaceChildren();
+
+people.forEach((p,i)=>{
+const option=document.createElement('option');
+option.value=i;
+option.textContent=p.data.name;
+$('selected').appendChild(option);
+});
+
+selected=Math.min(selected,people.length-1);
+$('selected').value=selected;
+
+if(people[selected]){
+$('name').value=people[selected].data.name;
+$('job').value=people[selected].data.job;
+}
+}
+
+refreshPeople();
+
+$('selected').onchange=()=>{
+selected=Number($('selected').value);
+refreshPeople();
+};
+
+function releaseTree(p){
+if(p.tree)p.tree.reserved=false;
+p.tree=null;
+}
+
+function resetTask(p){
+releaseTree(p);
+p.phase='start';
+p.timer=0;
+p.target=null;
+p.manual=null;
+p.cargo.visible=false;
+p.axe.visible=false;
+p.rod.visible=false;
+}
+
+$('rename').onclick=()=>{
+const p=people[selected];
+if(!p)return;
+
+const name=$('name').value.trim().slice(0,24);
+if(!name)return;
+
+p.data.name=name;
+refreshPeople();
+save();
+
+notify(name+' JE NA OSTROVĚ!');
+};
+
+$('assign').onclick=()=>{
+const p=people[selected];
+if(!p)return;
+
+resetTask(p);
+p.data.job=$('job').value;
+p.commanded=true;
+
+save();
+notify(p.data.name+': '+jobs[p.data.job]);
+};
+
+$('follow').onclick=()=>{
+following=selected;
+dist=12;
+film=false;
+};
+
+$('overview').onclick=()=>{
+following=null;
+dist=75;
+};
+
+$('move').onclick=()=>{
+moveMode=true;
+notify('KLIKNI NA MÍSTO NA TRÁVĚ');
+};
+
+$('showStory').onclick=()=>{
+$('subtitle').textContent=$('story').value;
+};
+
+$('clearStory').onclick=()=>{
+$('subtitle').textContent='';
+};
+
+// POHYB POSTAV
+
+function walk(p,x,z,dt,t){
+
+const dx=x-p.g.position.x;
+const dz=z-p.g.position.z;
+const d=Math.hypot(dx,dz);
+
+if(d<.2){
+
+p.legs.forEach(l=>l.rotation.x=0);
+p.arms.forEach(a=>a.rotation.x=0);
+
+return true;
+}
+
+const step=Math.min(d,dt*2.3);
+
+p.g.position.x+=dx/d*step;
+p.g.position.z+=dz/d*step;
+
+p.g.rotation.y=Math.atan2(dx,dz);
+
+for(let i=0;i<2;i++){
+
+p.legs[i].rotation.x=
+Math.sin(t*8+i*Math.PI)*.55;
+
+p.arms[i].rotation.x=
+-p.legs[i].rotation.x*.7;
+}
+
+return false;
+}
+
+function workPose(p,t){
+p.legs.forEach(l=>l.rotation.x=0);
+p.arms[1].rotation.x=
+-.7+Math.sin(t*8)*.9;
+}
+
+function task(p,dt,t){
+
+if(p.manual){
+
+p.status='Přesouvá se';
+
+if(walk(p,p.manual.x,p.manual.z,dt,t)){
+p.manual=null;
+p.phase='start';
+p.status='Na místě';
+}
+
+return;
+}
+
+if(!automatic&&!p.commanded){
+p.status='Čeká na režiséra';
+p.legs.forEach(l=>l.rotation.x=0);
+p.arms.forEach(a=>a.rotation.x=0);
+return;
+}
+
+const job=p.data.job;
+
+p.axe.visible=job==='wood'&&p.phase==='work';
+p.rod.visible=job==='fish'&&p.phase==='work';
+
+if(job==='idle'){
+p.status='Odpočívá';
+p.legs.forEach(l=>l.rotation.x=0);
+p.arms.forEach(a=>a.rotation.x=0);
+return;
+}
+
+// DREVORUBEC
+
+if(job==='wood'){
+
+if(p.phase==='start'){
+
+const available=trees.filter(
+tr=>!tr.cut&&!tr.reserved&&!tr.falling
+);
+
+if(!available.length){
+p.status='Nejsou stromy';
+return;
+}
+
+available.sort((a,b)=>
+Math.hypot(a.x-p.g.position.x,a.z-p.g.position.z)-
+Math.hypot(b.x-p.g.position.x,b.z-p.g.position.z)
+);
+
+p.tree=available[0];
+p.tree.reserved=true;
+p.phase='go';
+}
+
+if(p.phase==='go'){
+
+p.status='Jde ke stromu';
+
+if(walk(p,p.tree.x,p.tree.z+1,dt,t)){
+p.phase='work';
+p.timer=0;
+}
+}
+
+else if(p.phase==='work'){
+
+p.status='Kácí strom';
+workPose(p,t);
+p.timer+=dt;
+
+if(p.timer>3){
+
+p.tree.falling=true;
+p.tree.cut=true;
+p.tree.fall=0;
+
+state.cutTrees.push(p.tree.id);
+
+releaseTree(p);
+p.cargo.visible=true;
+p.phase='return';
+
+save();
+}
+}
+
+else if(p.phase==='return'){
+
+p.status='Nese dřevo';
+
+if(walk(p,1,5,dt,t)){
+state.wood+=5;
+p.cargo.visible=false;
+p.phase='start';
+update();
+}
+}
+
+return;
+}
+
+// RYBAR
+
+if(job==='fish'){
+
+if(p.phase==='start'){
+p.phase='go';
+}
+
+if(p.phase==='go'){
+
+p.status='Jde rybařit';
+
+if(walk(p,-6,16,dt,t)){
+p.phase='work';
+p.timer=0;
+p.g.rotation.y=0;
+}
+}
+
+else if(p.phase==='work'){
+
+p.status='Rybaří';
+p.arms[1].rotation.x=-.8;
+p.timer+=dt;
+
+if(p.timer>7){
+state.food+=3;
+p.phase='start';
+update();
+}
+}
+
+return;
+}
+
+// FARMAR
+
+if(job==='farm'){
+
+const farm=buildings.find(
+b=>b.type==='farm'&&
+state.buildings[b.index].progress>=1
+);
+
+if(!farm){
+p.status='Čeká na farmu';
+return;
+}
+
+if(p.phase==='start'){
+p.phase='go';
+}
+
+if(p.phase==='go'){
+
+p.status='Jde na farmu';
+
+if(walk(
+p,
+farm.g.position.x,
+farm.g.position.z+1.5,
+dt,t
+)){
+p.phase='work';
+p.timer=0;
+}
+}
+
+else if(p.phase==='work'){
+
+p.status='Sklízí úrodu';
+workPose(p,t);
+p.timer+=dt;
+
+if(p.timer>5){
+state.food+=4;
+p.phase='start';
+update();
+}
+}
+
+return;
+}
+
+// STAVITEL
+
+if(job==='build'){
+
+const b=buildings.find(
+b=>state.buildings[b.index].progress<1
+);
+
+if(!b){
+p.status='Čeká na stavbu';
+p.phase='start';
+return;
+}
+
+const x=b.g.position.x+1.8;
+const z=b.g.position.z;
+
+if(walk(p,x,z,dt,t)){
+
+p.status='Staví budovu';
+workPose(p,t);
+
+const data=state.buildings[b.index];
+
+data.progress=Math.min(
+1,data.progress+dt/12
+);
+
+showProgress(b,data.progress);
+
+if(data.progress>=1){
+notify('STAVBA DOKONČENA!');
+update();
+}
+}
+
+else{
+p.status='Jde na staveniště';
+}
+}
+}
+
+// KAMERA
+
+let night=false;
+let film=false;
+let portrait=false;
+let angle=.85;
+let dist=75;
+let elev=.65;
+let drag=false;
+
+const look=new T.Vector3();
+const desiredLook=new T.Vector3();
+
+function resize(){
+
+const w=portrait?
+Math.min(innerWidth,innerHeight*9/16):
+innerWidth;
+
+const h=portrait?w*16/9:innerHeight;
+
+view.style.width=w+'px';
+view.style.height=h+'px';
+
+camera.aspect=w/h;
+camera.updateProjectionMatrix();
+
+renderer.setSize(w,h);
+}
+
+addEventListener('resize',resize);
+resize();
+
+const raycaster=new T.Raycaster();
+const mouse=new T.Vector2();
+
+renderer.domElement.onpointerdown=e=>{
+
+if(moveMode){
+
+const rect=renderer.domElement.getBoundingClientRect();
+
+mouse.x=(e.clientX-rect.left)/rect.width*2-1;
+mouse.y=-(e.clientY-rect.top)/rect.height*2+1;
+
+raycaster.setFromCamera(mouse,camera);
+
+const hits=raycaster.intersectObject(ground);
+
+if(hits.length&&people[selected]){
+
+const p=people[selected];
+resetTask(p);
+
+p.manual={
+x:hits[0].point.x,
+z:hits[0].point.z
+};
+
+p.commanded=true;
+moveMode=false;
+}
+
+return;
+}
+
+drag=true;
+
+renderer.domElement.setPointerCapture(
+e.pointerId
+);
+};
+
+renderer.domElement.onpointerup=
+renderer.domElement.onpointercancel=()=>{
+drag=false;
+};
+
+renderer.domElement.onpointermove=e=>{
+
+if(drag){
+
+angle-=e.movementX*.008;
+
+elev=T.MathUtils.clamp(
+elev+e.movementY*.004,.12,1.4
+);
+}
+};
+
+renderer.domElement.onwheel=e=>{
+
+dist=T.MathUtils.clamp(
+dist+e.deltaY*.035,5,150
+);
+};
+
+// OVLADACI PANEL
+
+function togglePause(){
+paused=!paused;
+$('pauseBtn').textContent=
+paused?'Pokračovat':'Pauza';
+}
+
+$('panel').onclick=e=>{
+
+const a=e.target.dataset.a;
+if(!a)return;
+
+const cost={
+hut:10,farm:20,store:25,
+dock:30,tower:40
+}[a];
+
+if(cost){
+purchase(a,cost);
+return;
+}
+
+if(a==='person'){
+
+if(people.length>=100){
+return notify('LIMIT 100 OBYVATEL');
+}
+
+const data={
+name:'Přeživší '+(people.length+1),
+job:['wood','fish','farm','build'][people.length%4]
+};
+
+state.people.push(data);
+createPerson(data);
+refreshPeople();
+
+notify('+1 NOVÝ PŘEŽIVŠÍ');
+}
+
+if(a==='wood')state.wood+=10;
+if(a==='food')state.food+=10;
+
+if(a==='day'){
+
+state.day++;
+
+state.food=Math.max(
+0,state.food-state.people.length
+);
+
+notify('DEN '+state.day);
+}
+
+if(a==='auto'){
+
+automatic=!automatic;
+
+people.forEach(p=>{
+p.commanded=false;
+});
+
+$('autoBtn').textContent=
+'AUTO: '+(automatic?'ZAP':'VYP');
+}
+
+if(a==='pause')togglePause();
+
+if(a==='speed'){
+
+speed=speed===1?2:speed===2?4:1;
+
+$('speedBtn').textContent=
+'Rychlost '+speed+'x';
+}
+
+if(a==='night'){
+
+night=!night;
+
+scene.background.setHex(
+night?0x101b35:0x99d5e7
+);
+
+scene.fog.color.copy(scene.background);
+
+sun.intensity=night?.12:2.4;
+ambient.intensity=night?.35:2;
+}
+
+if(a==='film')film=!film;
+
+if(a==='portrait'){
+portrait=!portrait;
+resize();
+}
+
+if(a==='labels')showLabels=!showLabels;
+
+if(a==='reset'&&confirm('Smazat celý ostrov?')){
+
+localStorage.removeItem('ostrov-v3');
+localStorage.removeItem('ostrov-v2');
+
+location.reload();
+return;
+}
+
+update();
+};
+
+addEventListener('keydown',e=>{
+
+if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)){
+return;
+}
+
+if(e.key.toLowerCase()==='h'){
+
+$('panel').hidden=!$('panel').hidden;
+$('director').hidden=$('panel').hidden;
+}
+
+if(e.code==='Space'){
+e.preventDefault();
+togglePause();
+}
+
+if(e.key.toLowerCase()==='f'){
+
+if(document.fullscreenElement){
+document.exitFullscreen();
+}else{
+document.documentElement.requestFullscreen().catch(()=>{});
+}
+}
+});
+
+// HLAVNI ANIMACE
+
+const clock=new T.Clock();
+const pos=seaGeo.attributes.position;
+
+let t=0;
+let saveTimer=0;
+
+function animate(){
+
+requestAnimationFrame(animate);
+
+const realDt=Math.min(clock.getDelta(),.05);
+const dt=paused?0:realDt*speed;
+
+t+=dt;
+
+// MORE
+
+for(let i=0;i<pos.count;i++){
+
+pos.setZ(i,
+Math.sin(pos.getX(i)*.17+t)*.12+
+Math.cos(pos.getY(i)*.21+t)*.1
+);
+}
+
+pos.needsUpdate=true;
+seaGeo.computeVertexNormals();
+
+for(let {m,a,k} of foam){
+
+const v=k+Math.sin(t*1.8+a*4)*.3;
+
+m.position.x=Math.cos(a)*v;
+m.position.z=Math.sin(a)*v*.76;
+}
+
+// PALMY A PAD STROMU
+
+trees.forEach((tr,i)=>{
+
+tr.crown.rotation.z=
+Math.sin(t*1.3+i)*.035;
+
+if(tr.falling){
+
+tr.fall+=dt;
+
+tr.g.rotation.z=
+Math.min(1.5,tr.fall*1.2);
+
+if(tr.fall>1.5){
+
+tr.g.visible=false;
+tr.stump.visible=true;
+tr.falling=false;
+}
+}
+});
+
+// OBYVATELE
+
+if(!paused){
+
+people.forEach(p=>task(p,dt,t));
+}
+
+// OHEN
+
+flame.scale.y=1+Math.sin(t*13)*.17;
+
+fire.intensity=
+(night?22:8)+Math.sin(t*12)*2;
+
+smoke.forEach((m,i)=>{
+
+const v=(t*.35+i/10)%1;
+
+m.position.set(v*.6,1+v*3,0);
+m.scale.setScalar(1+v*2);
+m.material.opacity=(1-v)*.4;
+});
+
+// KAMERA
+
+if(film)angle+=realDt*.18;
+
+if(following!==null&&people[following]){
+
+desiredLook.copy(
+people[following].g.position
+);
+
+desiredLook.y+=1;
+
+}else{
+desiredLook.set(0,0,0);
+}
+
+look.lerp(
+desiredLook,
+1-Math.exp(-realDt*4)
+);
+
+camera.position.set(
+look.x+Math.cos(angle)*dist*Math.cos(elev),
+look.y+dist*Math.sin(elev),
+look.z+Math.sin(angle)*dist*Math.cos(elev)
+);
+
+camera.lookAt(look);
+
+renderer.render(scene,camera);
+
+// JMENA NAD POSTAVAMI
+
+const rect=renderer.domElement.getBoundingClientRect();
+
+people.forEach((p,i)=>{
+
+const v=p.g.position.clone();
+v.y+=2;
+
+v.project(camera);
+
+p.label.hidden=
+!showLabels||
+v.z>1||v.z<-1||
+Math.abs(v.x)>1||
+Math.abs(v.y)>1;
+
+p.label.style.left=
+((v.x*.5+.5)*rect.width)+'px';
+
+p.label.style.top=
+((-v.y*.5+.5)*rect.height)+'px';
+
+p.label.textContent=p.data.name;
+
+p.label.style.background=
+i===selected?'#ffc32b':'#ffffff';
+});
+
+if(people[selected]){
+
+$('personInfo').textContent=
+jobs[people[selected].data.job]+
+' | '+people[selected].status;
+}
+
+// AUTOMATICKE UKLADANI
+
+saveTimer+=realDt;
+
+if(saveTimer>3){
+saveTimer=0;
+save();
+}
+}
+
+update();
+animate();
+
+</script>
+</body>
+</html>
